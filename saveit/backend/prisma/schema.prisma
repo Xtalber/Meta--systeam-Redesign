@@ -1,0 +1,132 @@
+// ============================================================================
+// SaveIt — Prisma Schema
+//
+// Core invariant enforced at the APPLICATION layer (see services/save.service.ts):
+//   A given (userId, postId) pair may exist in AT MOST ONE of:
+//     - SavedItem   (general "Saved" bucket)
+//     - CollectionItem (inside exactly one of the user's collections)
+//   Never both. Moves are transactional delete+insert, never duplicate-insert.
+// ============================================================================
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id            String   @id @default(uuid())
+  email         String   @unique
+  username      String   @unique
+  displayName   String
+  avatarUrl     String?
+  bio           String?
+  passwordHash  String?  // null when using Supabase-managed auth only
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  posts         Post[]
+  savedItems    SavedItem[]
+  collections   Collection[]
+  likes         Like[]
+  comments      Comment[]
+
+  @@index([username])
+  @@map("users")
+}
+
+model Post {
+  id          String   @id @default(uuid())
+  authorId    String
+  author      User     @relation(fields: [authorId], references: [id], onDelete: Cascade)
+  imageUrl    String
+  caption     String?
+  createdAt   DateTime @default(now())
+
+  likes         Like[]
+  comments      Comment[]
+  savedItems    SavedItem[]
+  collectionItems CollectionItem[]
+
+  @@index([authorId])
+  @@index([createdAt])
+  @@map("posts")
+}
+
+model Like {
+  id        String   @id @default(uuid())
+  userId    String
+  postId    String
+  createdAt DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  post Post @relation(fields: [postId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, postId]) // a user can only like a post once
+  @@index([postId])
+  @@map("likes")
+}
+
+model Comment {
+  id        String   @id @default(uuid())
+  userId    String
+  postId    String
+  body      String
+  createdAt DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  post Post @relation(fields: [postId], references: [id], onDelete: Cascade)
+
+  @@index([postId])
+  @@map("comments")
+}
+
+// General "Saved" bucket — one row per (user, post). No collection attached.
+model SavedItem {
+  id        String   @id @default(uuid())
+  userId    String
+  postId    String
+  createdAt DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  post Post @relation(fields: [postId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, postId]) // enforces: a post can only be saved once (generally) per user
+  @@index([userId])
+  @@map("saved_items")
+}
+
+model Collection {
+  id        String   @id @default(uuid())
+  userId    String
+  name      String
+  coverUrl  String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  user  User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  items CollectionItem[]
+
+  @@unique([userId, name]) // no two collections with the same name per user
+  @@index([userId])
+  @@map("collections")
+}
+
+// Item inside a specific collection — one row per (collection, post).
+model CollectionItem {
+  id           String   @id @default(uuid())
+  collectionId String
+  postId       String
+  createdAt    DateTime @default(now())
+
+  collection Collection @relation(fields: [collectionId], references: [id], onDelete: Cascade)
+  post       Post       @relation(fields: [postId], references: [id], onDelete: Cascade)
+
+  @@unique([collectionId, postId]) // a post appears at most once within a given collection
+  @@index([collectionId])
+  @@index([postId])
+  @@map("collection_items")
+}
